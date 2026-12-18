@@ -1,11 +1,15 @@
-# Build isolado do Revival Diagnostic NX
+# Revival Diagnostic v0.2
+Cliente independente de consulta para Nintendo Switch, exclusivamente para uma API HTTPS de laboratório próprio e dados fictícios. Não é um adaptador FIFA ou EA/Nintendo, não injeta código e não usa ativos de jogos.
 
-Kit de CI para compilar somente o cliente independente previamente desenvolvido. Não inclui servidor anterior, autenticação real, certificados, tokens, dados de usuário, binários de jogo ou arquivos FIFA. O código C é idêntico à versão de fonte anterior.
+## Telas
+Clube, carteira, inventário, elenco, temporada, integridade. Esquerda/direita muda a página, cima/baixo rola, A atualiza, + sai. Somente GET. O servidor v0.2 mantém as rotas v1, adiciona seis rotas fixas /lab/v2/{club,wallet,inventory,lineup,season,audit} com texto ASCII limitado a 8192 bytes, e restringe autenticação/peer ao laboratório. O servidor e o banco são temporários e independentes. A fixture tem 13 jogadores fictícios (11 titulares, 2 reservas), 300 moedas sem valor real, 7 pontos e um pack fictício disponível.
 
-A workflow manual Build independent diagnostic NRO usa a imagem oficial devkitpro/devkita64:latest e runners GitHub Actions. Ela compila o NRO, verifica máquina AArch64 no ELF, assinatura NRO0 do artefato, produz SHA-256 e entrega os arquivos como artifact. A imagem com tag latest não está fixada por digest; a versão de toolchain deve ser registrada quando o build rodar.
+## Uso no Redmi
+Descompacte em uma pasta separada no Termux. Execute na raiz:
+```
+python lab/tls_lab.py --bind IP_PRIVADO_REDMI --peer IP_PRIVADO_SWITCH --out "$HOME/storage/downloads/revival-v02-$(date +%s)"
+```
+Use os IPs locais confirmados, mesma rede privada. A sessão dura 60 minutos. Copie apenas ca.pem e client.conf gerados para /switch/revival-diagnostic-v02/ junto ao NRO v0.2. Não compartilhe client.conf (token). Não instale CA global. Pare com Ctrl+C e remova os arquivos temporários depois. O NRO v0.1 e o servidor original não são alterados. O servidor novo só aceita leitura.
 
-## Em repositório novo e separado
-Somente após autorização do proprietário, adicione os três arquivos preservando os caminhos source/main.c, Makefile e .github/workflows/build-nro.yml. Em Actions, selecione a workflow e Run workflow. O repositório não deve conter outros projetos. Runners padrão em repositórios públicos são gratuitos conforme documentação GitHub; não publique sem autorização. Em repositório privado é necessário conferir a franquia e manter gastos bloqueados.
-
-## Estado
-A máquina atual não tem devkitA64, docker ou pacman. Não existe NRO gerado neste pacote, a workflow não foi enviada ou executada e o hardware não foi validado. A validação do formato não equivale à execução física.
+## Validação
+O teste novo em host verifica as seis páginas, isolamento de contas, métodos permitidos, autenticação e comunicação efetiva do C com o Python. Veja lab/results-v02.txt. Compilação Switch usa devkitPro/libnx e libcurl; execução física ainda precisa ser validada para v0.2.
