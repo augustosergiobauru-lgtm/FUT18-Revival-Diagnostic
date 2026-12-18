@@ -1,0 +1,36 @@
+name: Build independent diagnostic NRO
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: devkitpro/devkita64:latest
+    env:
+      DEVKITPRO: /opt/devkitpro
+      DEVKITA64: /opt/devkitpro/devkitA64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build standalone homebrew
+        run: |
+          make
+          test -s revival-diagnostic.nro
+          test -s revival-diagnostic.elf
+      - name: Check executable structure and record hashes
+        run: |
+          "$DEVKITA64/bin/aarch64-none-elf-readelf" -h revival-diagnostic.elf | tee elf-header.txt
+          grep -q 'AArch64' elf-header.txt
+          test "$(od -An -j 16 -N 4 -tx1 revival-diagnostic.nro | tr -d ' \n')" = "4e524f30"
+          sha256sum revival-diagnostic.nro > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: revival-diagnostic-nro
+          path: |
+            revival-diagnostic.nro
+            SHA256SUMS.txt
+            elf-header.txt
+          if-no-files-found: error
+          retention-days: 1
