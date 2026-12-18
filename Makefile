@@ -23,7 +23,7 @@ check:
 revival-diagnostic.elf: source/main.c | check
 	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS) $(CURL_LIBS) -lnx
 revival-diagnostic.nacp: | check
-	$(NACPTOOL) --create "Revival Diagnostic" "Independent Lab" "0.1.0" $@
+	$(NACPTOOL) --create "Revival Diagnostic" "Independent Lab" "0.2.0" $@
 revival-diagnostic.nro: revival-diagnostic.elf revival-diagnostic.nacp
 	$(ELF2NRO) $< $@ --nacp=revival-diagnostic.nacp
 clean:
