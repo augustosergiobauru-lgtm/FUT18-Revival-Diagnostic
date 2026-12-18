@@ -55,11 +55,23 @@ static size_t receive(char *ptr,size_t size,size_t count,void *opaque) {
     memcpy(b->body+b->used,ptr,n); b->used+=n; b->body[b->used]=0;
     return n;
 }
-static int request(const Config *cfg,const char *ca,const char *path) {
+typedef struct { const char *title; const char *path; } Page;
+static const Page pages[] = {
+    {"Clube", "/lab/v2/club"}, {"Carteira", "/lab/v2/wallet"},
+    {"Inventario", "/lab/v2/inventory"}, {"Elenco", "/lab/v2/lineup"},
+    {"Temporada", "/lab/v2/season"}, {"Integridade", "/lab/v2/audit"}
+};
+#define PAGE_COUNT (sizeof pages / sizeof pages[0])
+#define VISIBLE_LINES 18
+static int request(const Config *cfg,const char *ca,const char *path,Buffer *buf) {
+    memset(buf,0,sizeof *buf);
     CURL *c=curl_easy_init();
-    if (!c) return 1;
+    if (!c) {
+        strcpy((char*)buf->body,"Falha ao iniciar HTTPS.\n");
+        buf->used=strlen((char*)buf->body);
+        return 1;
+    }
     char url[192], auth[80];
-    Buffer buf={0};
     struct curl_slist *headers=NULL;
     long status=0;
     CURLcode rc=CURLE_FAILED_INIT;
@@ -85,54 +97,118 @@ static int request(const Config *cfg,const char *ca,const char *path) {
     SET(CURLOPT_TIMEOUT,10L);
     SET(CURLOPT_NOSIGNAL,1L);
     SET(CURLOPT_WRITEFUNCTION,receive);
-    SET(CURLOPT_WRITEDATA,&buf);
+    SET(CURLOPT_WRITEDATA,buf);
     rc=curl_easy_perform(c);
     if(rc==CURLE_OK) {
+        char *type=NULL;
         rc=curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);
-        if(rc==CURLE_OK) printf("%s HTTP %ld\n",path,status);
         if(rc==CURLE_OK && status==200) {
-            /* Local response is bounded and terminal control characters are not emitted. */
-            for(size_t i=0;i<buf.used;i++) {
-                unsigned char ch=buf.body[i];
-                putchar(ch>=32&&ch<127?ch:' ');
+            rc=curl_easy_getinfo(c,CURLINFO_CONTENT_TYPE,&type);
+            if(rc==CURLE_OK && (!type || strcmp(type,"text/plain; charset=us-ascii"))) {
+                status=0;
             }
-            putchar('\n');
         }
     }
 done:
-    if(rc!=CURLE_OK) printf("HTTPS failed (%d): %s\n",(int)rc,curl_easy_strerror(rc));
+    if(rc!=CURLE_OK || status!=200) {
+        if(rc!=CURLE_OK)
+            snprintf((char*)buf->body,sizeof buf->body,"HTTPS falhou (%d): %s\n",(int)rc,curl_easy_strerror(rc));
+        else if(status)
+            snprintf((char*)buf->body,sizeof buf->body,"HTTP %ld - consulte a sessao do laboratorio.\n",status);
+        else
+            snprintf((char*)buf->body,sizeof buf->body,"Resposta incompativel. Use servidor v0.2.\n");
+        buf->used=strlen((char*)buf->body);
+    }
     curl_slist_free_all(headers);
     curl_easy_cleanup(c);
     memset(auth,0,sizeof auth);
     return rc==CURLE_OK && status==200 ? 0 : 1;
 #undef SET
 }
-static int run(const char *config,const char *ca) {
-    Config cfg={0};
-    if(!read_config(config,&cfg)) { puts("Invalid private-lab configuration."); return 1; }
-    if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK) return 1;
-    int result=request(&cfg,ca,"/lab/v1/health");
-    if(!result) result=request(&cfg,ca,"/lab/v1/audit");
-    curl_global_cleanup();
-    memset(&cfg,0,sizeof cfg);
-    return result;
+static void print_page(const Buffer *buf,size_t offset,size_t maxlines) {
+    size_t line_no=0, col=0;
+    for(size_t i=0;i<buf->used && line_no<offset+maxlines;i++) {
+        unsigned char ch=buf->body[i];
+        if(line_no>=offset) {
+            if(ch=='\n') putchar('\n');
+            else if(col<72) putchar(ch>=32&&ch<127?ch:'?');
+        }
+        if(ch=='\n') { line_no++; col=0; }
+        else col++;
+    }
+    if(col && line_no>=offset) putchar('\n');
 }
+#ifdef __SWITCH__
+static size_t lines(const Buffer *b) {
+    size_t n=0;
+    for(size_t i=0;i<b->used;i++) if(b->body[i]=='\n') n++;
+    if(b->used && b->body[b->used-1]!='\n') n++;
+    return n;
+}
+static void screen(const Buffer *b,size_t page,size_t offset,int ok) {
+    consoleClear();
+    printf("REVIVAL | LABORATORIO INDEPENDENTE v0.2\n");
+    printf("------------------------------------------------------------\n");
+    printf("[%zu/%zu] %s | %s\n\n",page+1,PAGE_COUNT,pages[page].title,ok?"HTTPS 200":"Falha de conexao");
+    print_page(b,offset,VISIBLE_LINES);
+    puts("\n------------------------------------------------------------");
+    puts("Esq/Dir: paginas   Cima/Baixo: rolar");
+    puts("A: atualizar   +: sair");
+    consoleUpdate(NULL);
+}
+static void wait_exit(PadState *pad) {
+    puts("Pressione + para sair.");
+    while(appletMainLoop()) {padUpdate(pad); if(padGetButtonsDown(pad)&HidNpadButton_Plus)break; consoleUpdate(NULL);}
+}
+#endif
 int main(int argc,char **argv) {
+    Config cfg={0};
+    Buffer buf={0};
 #ifdef __SWITCH__
     (void)argc; (void)argv;
+    const char *ca="sdmc:/switch/revival-diagnostic-v02/ca.pem";
     consoleInit(NULL);
     padConfigureInput(1,HidNpadStyleSet_NpadStandard);
     PadState pad; padInitializeDefault(&pad);
-    if(R_SUCCEEDED(socketInitializeDefault())) {
-        run("sdmc:/switch/revival-diagnostic/client.conf","sdmc:/switch/revival-diagnostic/ca.pem");
-        socketExit();
-    } else puts("Network initialization failed.");
-    puts("Press + to exit.");
-    while(appletMainLoop()) { padUpdate(&pad); if(padGetButtonsDown(&pad)&HidNpadButton_Plus) break; consoleUpdate(NULL); }
-    consoleExit(NULL);
-    return 0;
+    if(!read_config("sdmc:/switch/revival-diagnostic-v02/client.conf",&cfg)) {
+        puts("Configuracao ausente ou invalida em /switch/revival-diagnostic-v02/");
+        wait_exit(&pad); consoleExit(NULL); return 1;
+    }
+    if(R_FAILED(socketInitializeDefault())) {
+        puts("Falha ao iniciar rede."); wait_exit(&pad); consoleExit(NULL); return 1;
+    }
+    if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK) {socketExit(); consoleExit(NULL); return 1;}
+    size_t page=0,offset=0;
+    int refresh=1,redraw=1,ok=0;
+    while(appletMainLoop()) {
+        padUpdate(&pad);
+        u64 down=padGetButtonsDown(&pad);
+        if(down&HidNpadButton_Plus) break;
+        if(down&HidNpadButton_Left) { page=(page+PAGE_COUNT-1)%PAGE_COUNT; refresh=1; }
+        if(down&HidNpadButton_Right) { page=(page+1)%PAGE_COUNT; refresh=1; }
+        if(down&HidNpadButton_A) refresh=1;
+        if(refresh) {
+            consoleClear(); printf("Consultando %s...\n",pages[page].title); consoleUpdate(NULL);
+            ok=!request(&cfg,ca,pages[page].path,&buf);
+            offset=0; refresh=0; redraw=1;
+        }
+        if((down&HidNpadButton_Up)&&offset>0) {offset--;redraw=1;}
+        if((down&HidNpadButton_Down)&&offset+VISIBLE_LINES<lines(&buf)) {offset++;redraw=1;}
+        if(redraw) {screen(&buf,page,offset,ok);redraw=0;}
+        else consoleUpdate(NULL);
+    }
+    curl_global_cleanup(); memset(&cfg,0,sizeof cfg); socketExit(); consoleExit(NULL); return 0;
 #else
     if(argc!=3) { puts("usage: diagnostic CONFIG CA"); return 2; }
-    return run(argv[1],argv[2]);
+    if(!read_config(argv[1],&cfg)) {puts("Invalid private-lab configuration.");return 1;}
+    if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK) return 1;
+    int result=0;
+    for(size_t i=0;i<PAGE_COUNT;i++) {
+        printf("%s\n",pages[i].title);
+        if(request(&cfg,argv[2],pages[i].path,&buf)) result=1;
+        print_page(&buf,0,MAX_RESPONSE);
+        if(result) break;
+    }
+    curl_global_cleanup(); memset(&cfg,0,sizeof cfg); return result;
 #endif
 }
